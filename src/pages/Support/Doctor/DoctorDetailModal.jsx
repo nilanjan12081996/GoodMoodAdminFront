@@ -36,6 +36,8 @@ const DoctorDetailModal = ({ isOpen, onClose, data, loading, onApprove }) => {
   const rawSpecializations = data?.specializations || [];
   const educations = data?.educations || [];
   const appointments = data?.appointments || [];
+  const servicesList = Array.isArray(data?.services) ? data.services : [];
+  const hasValidPricing = data?.hasValidPricing ?? doctor?.hasValidPricing;
 
   // Helper to resolve URLs uploaded from Doctor App (Java API)
   const resolveDoctorMediaUrl = (path) => {
@@ -422,6 +424,57 @@ const DoctorDetailModal = ({ isOpen, onClose, data, loading, onApprove }) => {
                     </div>
                   </div>
 
+                  {/* Service & Consultation Pricing */}
+                  <div className="p-6 rounded-2xl bg-white dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 shadow-xs">
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-2">
+                        <CreditCard size={18} className="text-[#0B8843]" />
+                        <h4 className="text-base font-bold text-slate-800 dark:text-white">Service &amp; Consultation Pricing</h4>
+                      </div>
+                      {hasValidPricing === true ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Pricing Active
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
+                          No Valid Price • Hidden from Patients
+                        </span>
+                      )}
+                    </div>
+
+                    {servicesList.length > 0 ? (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {servicesList.map((svc, idx) => (
+                          <div
+                            key={svc.id || idx}
+                            className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 flex items-center justify-between gap-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-slate-800 dark:text-white truncate">
+                                {svc.categoryName || 'Consultation'}
+                              </p>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Duration: {svc.duration || 45} mins
+                              </p>
+                            </div>
+                            <div className="text-right shrink-0">
+                              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                                Video: <span className={Number(svc.videoCallPrice) > 0 ? 'text-[#0B8843] font-bold' : 'text-rose-600 font-bold'}>₹{Number(svc.videoCallPrice || 0)}</span>
+                              </p>
+                              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 mt-0.5">
+                                Voice: <span className={Number(svc.voiceCallPrice) > 0 ? 'text-[#0B8843] font-bold' : 'text-rose-600 font-bold'}>₹{Number(svc.voiceCallPrice || 0)}</span>
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-amber-800">
+                        No consultation pricing set yet — hidden from patient bookings until the expert configures fees (&gt; ₹0) in Service &amp; Pricing.
+                      </div>
+                    )}
+                  </div>
+
                   {/* Education & Certifications */}
                   <div className="p-6 rounded-2xl bg-white dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 shadow-xs">
                     <div className="flex items-center gap-2 mb-4">
@@ -693,7 +746,8 @@ const DoctorDetailModal = ({ isOpen, onClose, data, loading, onApprove }) => {
                     doctor.id,
                     doctor.firstName
                       ? `${doctor.firstName} ${doctor.lastName || ''}`.trim()
-                      : 'Expert'
+                      : 'Expert',
+                    hasValidPricing
                   )
                 }
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0B8843] hover:bg-black text-white text-xs sm:text-sm font-semibold rounded-xl transition-all shadow-xs cursor-pointer"

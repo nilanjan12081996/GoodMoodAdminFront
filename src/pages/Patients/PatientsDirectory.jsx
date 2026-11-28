@@ -40,7 +40,78 @@ const PatientsDirectory = () => {
             const res = await api.get("goodmood/appointments/patients-directory");
             setPatients(res?.data?.data || []);
         } catch {
-            // Keep existing state silently
+            // Fallback before backend server restart: aggregate patients from transactions & appointments
+            try {
+                const [txRes, apptRes] = await Promise.all([
+                    api.get("goodmood/transaction/list").catch(() => ({ data: { data: [] } })),
+                    api.get("goodmood/appointments/list").catch(() => ({ data: { data: [] } })),
+                ]);
+                const txList = txRes?.data?.data || [];
+                const apptList = apptRes?.data?.data || [];
+                const byKey = new Map();
+
+                txList.forEach((tx) => {
+                    const key = tx.userId || (tx.userName || "").trim().toLowerCase();
+                    if (!key || key === "n/a") return;
+                    if (!byKey.has(key)) {
+                        byKey.set(key, {
+                            userId: tx.userId || key,
+                            fullName: tx.userName || "Patient",
+                            email: "",
+                            mobile: "",
+                            totalBookings: 0,
+                            completedSessions: 0,
+                            doctorMissedSessions: 0,
+                            patientNoShowSessions: 0,
+                            prescriptionsCount: 0,
+                            totalPaidAmount: 0,
+                            totalRefundedAmount: 0,
+                            lastSessionDate: null,
+                            _sessions: [],
+                        });
+                    }
+                    const entry = byKey.get(key);
+                    if (tx.transactionStatus === "SUCCESS" || tx.transactionStatus === "REFUNDED") {
+                        entry.totalBookings += 1;
+                        if (tx.transactionStatus === "SUCCESS") {
+                            entry.totalPaidAmount += Number(tx.transactionPrice || 0);
+                        } else {
+                            entry.totalRefundedAmount += Number(tx.transactionPrice || 0);
+                        }
+                        const dStr = tx.appointmentDate || (tx.createdAt ? String(tx.createdAt).slice(0, 10) : null);
+                        if (!entry.lastSessionDate && dStr) entry.lastSessionDate = dStr;
+                        entry._sessions.push({
+                            appointmentId: tx.appointmentId || tx.id,
+                            date: dStr || "—",
+                            timeSlot: tx.appointmentTimeSlot || "—",
+                            doctorName: tx.doctorName || "Expert",
+                            categoryName: tx.mainCategoryName || "Consultation",
+                            talkDurationFormatted: "—",
+                            doctorCallAttempts: tx.doctorCallAttempts || 0,
+                            verdictLabel: tx.transactionStatus === "REFUNDED" ? "Refunded" : "Scheduled",
+                            hasPrescription: Boolean(tx.hasPrescription),
+                            transactionPrice: tx.transactionPrice,
+                            transactionStatus: tx.transactionStatus,
+                            isPaid: tx.isPaid,
+                        });
+                    }
+                });
+
+                apptList.forEach((a) => {
+                    const name = a.patientName || a.userName || "";
+                    const key = a.userId || name.trim().toLowerCase();
+                    if (!key) return;
+                    if (byKey.has(key)) {
+                        const entry = byKey.get(key);
+                        if (!entry.mobile && a.patientMobile) entry.mobile = a.patientMobile;
+                        if (!entry.email && a.patientEmail) entry.email = a.patientEmail;
+                    }
+                });
+
+                setPatients(Array.from(byKey.values()));
+            } catch {
+                setPatients([]);
+            }
         } finally {
             setLoading(false);
         }
@@ -56,9 +127,10 @@ const PatientsDirectory = () => {
             fullName: p.fullName,
             email: p.email,
             mobile: p.mobile,
-            sessions: [],
+            sessions: p._sessions || [],
         });
         setHistoryModalOpen(true);
+        if (typeof p.userId !== "number") return;
         setHistoryLoading(true);
         try {
             const res = await api.get(`goodmood/appointments/patients-directory/${p.userId}`);
@@ -66,7 +138,7 @@ const PatientsDirectory = () => {
                 setPatientDetail(res.data.data);
             }
         } catch {
-            // Keep basic info
+            // Keep fallback _sessions if backend hasn't restarted yet
         } finally {
             setHistoryLoading(false);
         }

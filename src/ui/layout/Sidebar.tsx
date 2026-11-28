@@ -32,12 +32,51 @@ const Sidebar: React.FC<SidebarProps> = ({ sidebarOpen, setSidebarOpen }) => {
     }
   }, [currentUserRole, dispatch]);
 
-  const displaySidebarData = currentUserRole === "superadmin" ? sidebarData?.data : userPermissions;
+  const rawSidebarData = currentUserRole === "superadmin" ? sidebarData?.data : userPermissions;
 
-  const [openMenuId, setOpenMenuId] = useState<number | null>(null);
+  const displaySidebarData = React.useMemo(() => {
+    if (!Array.isArray(rawSidebarData)) return [];
+    const list = [...rawSidebarData];
+    if (!list.some((s: any) => s.id === 'patients_and_tracking')) {
+      const verifyIdx = list.findIndex((s: any) =>
+        String(s.sidebarName || '').toUpperCase().includes('VERIFICATION')
+      );
+      const customGroup = {
+        id: 'patients_and_tracking',
+        sidebarName: 'PATIENTS & TRACKING',
+        sidebarShortName: 'PATIENTS_TRACKING',
+        subsidebar: [
+          {
+            id: 'patients',
+            subSidebarName: 'Patients',
+            subSidebarShortName: 'PatientsDirectory',
+          },
+          {
+            id: 'tracker',
+            subSidebarName: 'Consultation Tracker',
+            subSidebarShortName: 'ConsultationTracker',
+          },
+        ],
+      };
+      if (verifyIdx !== -1) {
+        list.splice(verifyIdx + 1, 0, customGroup);
+      } else {
+        list.splice(2, 0, customGroup);
+      }
+    }
+    return list;
+  }, [rawSidebarData]);
 
-  const toggleMenu = (id: number) => {
-    setOpenMenuId((prev) => (prev === id ? null : id));
+  const [openMenuId, setOpenMenuId] = useState<any>(null);
+
+  useEffect(() => {
+    if (pathname.startsWith('/PatientsDirectory') || pathname.startsWith('/ConsultationTracker')) {
+      setOpenMenuId('patients_and_tracking');
+    }
+  }, [pathname]);
+
+  const toggleMenu = (id: any) => {
+    setOpenMenuId((prev: any) => (prev === id ? null : id));
   };
 
   const getNotificationCount = (name: string) => {
@@ -122,23 +161,7 @@ const Sidebar: React.FC<SidebarProps> = ({ sidebarOpen, setSidebarOpen }) => {
                         const upperName = (side.sidebarName || '').toUpperCase();
                         const upperShort = (side.sidebarShortName || '').toUpperCase();
                         const isSystemSettings = upperName.includes('SYSTEM') || upperShort.includes('SYSTEM');
-                        const isVerification = upperName.includes('VERIFICATION') || upperName.includes('APPROVAL');
-                        const isSupport = upperName === 'SUPPORT' || upperShort === 'SUPPORT';
 
-                        if (isVerification && !subList.some((s: any) => s.subSidebarShortName === 'PatientsDirectory')) {
-                          subList.push({
-                            id: 'patients',
-                            subSidebarName: 'Patients',
-                            subSidebarShortName: 'PatientsDirectory'
-                          });
-                        }
-                        if (isSupport && !subList.some((s: any) => s.subSidebarShortName === 'ConsultationTracker')) {
-                          subList.push({
-                            id: 'tracker',
-                            subSidebarName: 'Consultation Tracker',
-                            subSidebarShortName: 'ConsultationTracker'
-                          });
-                        }
                         if (isSystemSettings && !subList.some((s: any) => s.subSidebarShortName === 'AppMaintenance')) {
                           subList.push({
                             id: 'maintenance',

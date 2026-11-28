@@ -11,7 +11,10 @@ import {
     Clock,
     Eye,
     FileText,
+    Filter,
     List,
+    PanelLeftClose,
+    PanelLeftOpen,
     PhoneCall,
     PhoneMissed,
     PhoneOff,
@@ -99,9 +102,11 @@ const ConsultationTracker = () => {
     });
 
     const [activeTab, setActiveTab] = useState("ALL");
+    const [rxFilter, setRxFilter] = useState("ALL");
     const [searchTerm, setSearchTerm] = useState("");
     const [startDate, setStartDate] = useState("");
     const [endDate, setEndDate] = useState("");
+    const [filterSidebarOpen, setFilterSidebarOpen] = useState(true);
 
     // Timeline & Prescription Modal
     const [timelineModalOpen, setTimelineModalOpen] = useState(false);
@@ -127,7 +132,98 @@ const ConsultationTracker = () => {
             setConsultations(data.consultations || []);
             if (data.kpis) setKpis(data.kpis);
         } catch {
-            // Keep existing state silently
+            // Fallback if backend hasn't restarted yet: build list from transaction/list
+            try {
+                const txRes = await api.get("goodmood/transaction/list");
+                const txList = (txRes?.data?.data || []).filter(
+                    (tx) => tx.transactionStatus === "SUCCESS" || tx.transactionStatus === "REFUNDED"
+                );
+                const todayIso = new Date().toISOString().slice(0, 10);
+                let completedCnt = 0;
+                let missedCnt = 0;
+                let upcomingCnt = 0;
+                let rxCnt = 0;
+
+                const mapped = txList.map((tx) => {
+                    const apptDate = tx.appointmentDate || (tx.createdAt ? String(tx.createdAt).slice(0, 10) : "");
+                    const isPast = apptDate && apptDate < todayIso;
+                    const docJoined = Boolean(tx.doctorJoined) || Number(tx.doctorCallAttempts || 0) > 0;
+                    const isDone = tx.isAppointmentComplete === 1 || tx.isPaid === 1;
+                    if (tx.hasPrescription) rxCnt++;
+
+                    let verdictCode = "IN_WINDOW";
+                    let verdictLabel = "Scheduled";
+                    let verdictSeverity = "GRAY";
+                    let verdictExplanation = "Scheduled consultation.";
+
+                    if (tx.transactionStatus === "REFUNDED") {
+                        verdictCode = "REFUNDED";
+                        verdictLabel = "Refunded to Patient";
+                        verdictSeverity = "PURPLE";
+                        verdictExplanation = "Customer payment has been refunded.";
+                    } else if (isDone) {
+                        verdictCode = "COMPLETED_SMOOTHLY";
+                        verdictLabel = "Completed Smoothly";
+                        verdictSeverity = "GREEN";
+                        verdictExplanation = "Consultation completed.";
+                        completedCnt++;
+                    } else if (isPast && !docJoined) {
+                        verdictCode = "DOCTOR_MISSED";
+                        verdictLabel = "Doctor Missed (0 Calls)";
+                        verdictSeverity = "RED";
+                        verdictExplanation = "Past scheduled slot with 0 recorded doctor call attempts.";
+                        missedCnt++;
+                    } else {
+                        verdictCode = "UPCOMING";
+                        verdictLabel = "Upcoming / In Window";
+                        verdictSeverity = "GRAY";
+                        upcomingCnt++;
+                    }
+
+                    return {
+                        appointmentId: tx.appointmentId || tx.id,
+                        date: apptDate || "—",
+                        timeSlot: tx.appointmentTimeSlot || "—",
+                        callType: "Consultation",
+                        categoryName: tx.mainCategoryName || "Consultation",
+                        patientName: tx.userName || "Patient",
+                        patientMobile: "—",
+                        doctorName: tx.doctorName || "Expert",
+                        doctorCallAttempts: tx.doctorCallAttempts || 0,
+                        doctorJoined: docJoined,
+                        doctorLateMinutes: tx.doctorLateMinutes || 0,
+                        patientOnline: Boolean(tx.patientOnline),
+                        totalTalkSeconds: tx.totalTalkSeconds || 0,
+                        talkDurationFormatted: tx.totalTalkSeconds
+                            ? `${Math.floor(tx.totalTalkSeconds / 60)}m`
+                            : "0m",
+                        reconnectCount: 0,
+                        lastEndReason: tx.lastEndReason || "",
+                        hasPrescription: Boolean(tx.hasPrescription),
+                        verdictCode,
+                        verdictLabel,
+                        verdictSeverity,
+                        verdictExplanation,
+                        transactionDbId: tx.id,
+                        transactionCode: tx.transactionCode,
+                        transactionPrice: tx.transactionPrice,
+                        transactionStatus: tx.transactionStatus,
+                        isPaid: tx.isPaid || 0,
+                    };
+                });
+                setConsultations(mapped);
+                setKpis({
+                    totalScheduled: mapped.length,
+                    completedCount: completedCnt,
+                    doctorMissedCount: missedCnt,
+                    doctorLateOrShortCount: 0,
+                    patientNoShowCount: 0,
+                    liveOrUpcomingCount: upcomingCnt,
+                    prescriptionsGivenCount: rxCnt,
+                });
+            } catch {
+                // Ignore
+            }
         } finally {
             setLoading(false);
         }
@@ -200,6 +296,9 @@ const ConsultationTracker = () => {
             )
                 return false;
 
+            if (rxFilter === "SENT" && !c.hasPrescription) return false;
+            if (rxFilter === "PENDING" && c.hasPrescription) return false;
+
             if (q) {
                 const hay = `${c.patientName || ""} ${c.patientMobile || ""} ${c.doctorName || ""} ${
                     c.transactionCode || ""
@@ -208,7 +307,7 @@ const ConsultationTracker = () => {
             }
             return true;
         });
-    }, [consultations, activeTab, searchTerm]);
+    }, [consultations, activeTab, rxFilter, searchTerm]);
 
     const tabs = [
         { key: "ALL", label: "All Schedules", count: consultations.length },
@@ -258,6 +357,20 @@ const ConsultationTracker = () => {
                             Payments &amp; Refunds
                         </button>
                     </div>
+
+                    <button
+                        type="button"
+                        onClick={() => setFilterSidebarOpen((prev) => !prev)}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold border rounded-lg cursor-pointer whitespace-nowrap transition-colors ${
+                            filterSidebarOpen
+                                ? "bg-emerald-50 text-[#0B8843] border-emerald-200"
+                                : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-gray-100"
+                        }`}
+                        title="Toggle Filter Sidebar"
+                    >
+                        {filterSidebarOpen ? <PanelLeftClose size={14} /> : <PanelLeftOpen size={14} />}
+                        Filters
+                    </button>
 
                     <button
                         onClick={fetchTracker}
@@ -331,74 +444,141 @@ const ConsultationTracker = () => {
                 </div>
             </div>
 
-            {/* Tabs + Date & Search Filter Row */}
-            <div className="shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                    {tabs.map((tab) => (
-                        <button
-                            key={tab.key}
-                            onClick={() => setActiveTab(tab.key)}
-                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 ${
-                                activeTab === tab.key
-                                    ? "bg-[#0B8843] text-white shadow-xs"
-                                    : "bg-gray-50 text-gray-600 hover:bg-gray-100 border border-gray-200"
-                            }`}
-                        >
-                            <span>{tab.label}</span>
-                            <span
-                                className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                                    activeTab === tab.key ? "bg-white/25 text-white" : "bg-gray-200/80 text-gray-700"
-                                }`}
-                            >
-                                {tab.count}
+            {/* Main Content Split: Left Sidebar Filter Rail + Right Scrollable Table */}
+            <div className="flex-1 min-h-0 flex gap-3 overflow-hidden">
+                {/* Left Sidebar Filter Panel */}
+                {filterSidebarOpen && (
+                    <aside className="w-56 shrink-0 h-full overflow-y-auto rounded-xl border border-gray-200 bg-gray-50/70 p-3 flex flex-col gap-3">
+                        <div className="flex items-center justify-between">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-700">
+                                <Filter size={12} className="text-[#0B8843]" />
+                                Filters
                             </span>
-                        </button>
-                    ))}
-                </div>
+                            {(activeTab !== "ALL" ||
+                                rxFilter !== "ALL" ||
+                                searchTerm ||
+                                startDate ||
+                                endDate) && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setActiveTab("ALL");
+                                        setRxFilter("ALL");
+                                        setSearchTerm("");
+                                        setStartDate("");
+                                        setEndDate("");
+                                    }}
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-bold text-red-600 hover:underline cursor-pointer"
+                                >
+                                    <X size={11} /> Reset
+                                </button>
+                            )}
+                        </div>
 
-                <div className="flex items-center gap-2 shrink-0 flex-wrap sm:flex-nowrap">
-                    <input
-                        type="date"
-                        value={startDate}
-                        onChange={(e) => setStartDate(e.target.value)}
-                        className="px-2 py-1 border border-gray-200 rounded-lg bg-gray-50 text-[11px] text-gray-700"
-                        title="From Date"
-                    />
-                    <input
-                        type="date"
-                        value={endDate}
-                        onChange={(e) => setEndDate(e.target.value)}
-                        className="px-2 py-1 border border-gray-200 rounded-lg bg-gray-50 text-[11px] text-gray-700"
-                        title="To Date"
-                    />
-                    {(startDate || endDate) && (
-                        <button
-                            onClick={() => {
-                                setStartDate("");
-                                setEndDate("");
-                            }}
-                            className="p-1.5 rounded-lg border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-600 cursor-pointer"
-                            title="Reset Dates"
-                        >
-                            <X size={12} />
-                        </button>
-                    )}
+                        {/* Search Input */}
+                        <div className="relative">
+                            <Search size={13} className="absolute left-2.5 top-2.5 text-gray-400" />
+                            <input
+                                type="text"
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                                placeholder="Patient, doctor, phone..."
+                                className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-gray-200 bg-white text-[11px] focus:outline-none focus:border-[#0B8843]"
+                            />
+                        </div>
 
-                    <div className="relative w-full sm:w-56">
-                        <Search size={13} className="absolute left-2.5 top-2 text-gray-400" />
-                        <input
-                            type="text"
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            placeholder="Search patient, doctor, phone..."
-                            className="w-full pl-8 pr-3 py-1 rounded-lg border border-gray-200 bg-gray-50 focus:bg-white text-[11px] focus:outline-none focus:border-[#0B8843]"
-                        />
-                    </div>
-                </div>
-            </div>
+                        {/* Call Outcome / Verdict Filter */}
+                        <div className="space-y-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block px-1">
+                                Call Verdict
+                            </span>
+                            <div className="flex flex-col gap-1">
+                                {tabs.map((tab) => (
+                                    <button
+                                        key={tab.key}
+                                        type="button"
+                                        onClick={() => setActiveTab(tab.key)}
+                                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer text-left ${
+                                            activeTab === tab.key
+                                                ? "bg-[#0B8843] text-white shadow-xs"
+                                                : "bg-white text-gray-700 hover:bg-gray-100 border border-gray-200/80"
+                                        }`}
+                                    >
+                                        <span className="truncate pr-1">{tab.label}</span>
+                                        <span
+                                            className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold shrink-0 ${
+                                                activeTab === tab.key
+                                                    ? "bg-white/25 text-white"
+                                                    : "bg-gray-100 text-gray-700"
+                                            }`}
+                                        >
+                                            {tab.count}
+                                        </span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
 
-            {/* Scrollable Consultation Table inside 100vh */}
-            <div className="flex-1 min-h-0 w-full overflow-auto rounded-xl border border-gray-200 relative">
+                        {/* Prescription / Advice Filter */}
+                        <div className="space-y-1">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block px-1">
+                                Prescription / Advice
+                            </span>
+                            <div className="flex flex-col gap-1">
+                                {[
+                                    { key: "ALL", label: "All Sessions" },
+                                    { key: "SENT", label: "Advice Sent ✓" },
+                                    { key: "PENDING", label: "Advice Not Sent" },
+                                ].map((opt) => (
+                                    <button
+                                        key={opt.key}
+                                        type="button"
+                                        onClick={() => setRxFilter(opt.key)}
+                                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer text-left ${
+                                            rxFilter === opt.key
+                                                ? "bg-emerald-100 text-[#0B8843] border border-emerald-300"
+                                                : "bg-white text-gray-600 hover:bg-gray-100 border border-gray-200/80"
+                                        }`}
+                                    >
+                                        <span>{opt.label}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {/* Date Range Filter */}
+                        <div className="space-y-1.5 pt-1 border-t border-gray-200">
+                            <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block px-1">
+                                Schedule Date Range
+                            </span>
+                            <div>
+                                <label className="text-[10px] text-gray-500 font-medium block mb-0.5 px-1">
+                                    From Date
+                                </label>
+                                <input
+                                    type="date"
+                                    value={startDate}
+                                    onChange={(e) => setStartDate(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 border border-gray-200 rounded-lg bg-white text-[11px] text-gray-700 focus:outline-none focus:border-[#0B8843]"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-[10px] text-gray-500 font-medium block mb-0.5 px-1">
+                                    To Date
+                                </label>
+                                <input
+                                    type="date"
+                                    value={endDate}
+                                    onChange={(e) => setEndDate(e.target.value)}
+                                    className="w-full px-2.5 py-1.5 border border-gray-200 rounded-lg bg-white text-[11px] text-gray-700 focus:outline-none focus:border-[#0B8843]"
+                                />
+                            </div>
+                        </div>
+                    </aside>
+                )}
+
+                {/* Scrollable Consultation Table inside 100vh */}
+                <div className="flex-1 min-w-0 h-full overflow-auto rounded-xl border border-gray-200 relative">
                 <table className="w-full min-w-[1040px] text-left border-collapse">
                     <thead className="sticky top-0 z-20 bg-gray-50 shadow-[0_1px_0_0_#e5e7eb]">
                         <tr className="text-[10px] font-bold uppercase tracking-wider text-gray-500 whitespace-nowrap">
@@ -608,6 +788,7 @@ const ConsultationTracker = () => {
                         )}
                     </tbody>
                 </table>
+                </div>
             </div>
 
             {/* Footer */}

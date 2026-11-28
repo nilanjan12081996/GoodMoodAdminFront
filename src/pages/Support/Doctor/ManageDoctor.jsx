@@ -54,6 +54,8 @@ const ManageDoctor = () => {
         image: tags?.image || tags?.avatar || tags?.profileImage,
         status: tags?.status,
         adminStatus: tags?.adminStatus,
+        hasValidPricing: tags?.hasValidPricing,
+        pricedServicesCount: tags?.pricedServicesCount || 0,
         createdAt: tags?.createdAt,
       };
     });
@@ -188,6 +190,45 @@ const ManageDoctor = () => {
         },
       },
       {
+        field: "hasValidPricing",
+        headerName: "Service Pricing",
+        width: 165,
+        minWidth: 150,
+        sortable: true,
+        cellRenderer: (params) => {
+          const hasPricing = params.value === true;
+          const cnt = params.data?.pricedServicesCount || 0;
+          if (params.value === undefined || params.value === null) {
+            return (
+              <div className="flex items-center h-full">
+                <span className="text-xs text-gray-400">—</span>
+              </div>
+            );
+          }
+          return (
+            <div className="flex items-center h-full">
+              {hasPricing ? (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                  title={`${cnt} priced consultation service(s) active`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                  Pricing Set{cnt > 1 ? ` (${cnt})` : ''}
+                </span>
+              ) : (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200"
+                  title="Doctor has not set consultation pricing (> ₹0) yet — hidden from patient bookings"
+                >
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                  No Price • Hidden
+                </span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
         field: "actions",
         headerName: "Actions",
         flex: 1.4,
@@ -220,7 +261,7 @@ const ManageDoctor = () => {
                 </span>
               ) : (
                 <button
-                  onClick={() => promptApprove(params.data.id, params.data.fullName)}
+                  onClick={() => promptApprove(params.data.id, params.data.fullName, params.data.hasValidPricing)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-white rounded-lg text-xs font-semibold transition-all duration-150 shadow-xs cursor-pointer"
                   title="Approve Doctor"
                 >
@@ -244,10 +285,11 @@ const ManageDoctor = () => {
     []
   );
 
-  const promptApprove = (id, name) => {
+  const promptApprove = (id, name, hasValidPricing = undefined) => {
     setConfirmDoctor({
       id: id,
       name: name || 'Doctor / Expert',
+      hasValidPricing,
     });
   };
 
@@ -373,6 +415,17 @@ const ManageDoctor = () => {
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed px-2">
                 Are you sure you want to approve this doctor? Once approved, the account will be verified and active to take appointments.
               </p>
+
+              {confirmDoctor.hasValidPricing === false && (
+                <div className="mt-4 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-left">
+                  <p className="text-xs font-bold text-amber-800">
+                    Pricing Not Configured Yet
+                  </p>
+                  <p className="text-[11px] text-amber-700 mt-1 leading-relaxed">
+                    This expert has not set consultation fees (&gt; ₹0) for all selected services yet. Even if you approve now, their profile &amp; booking button will remain hidden from patients until they save valid service prices.
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Action Buttons (No / Yes) */}
